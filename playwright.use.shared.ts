@@ -8,6 +8,9 @@ import type { PlaywrightTestConfig } from '@playwright/test';
 import { servidorActivo } from './src/config/servidores';
 
 export const usoCompartido: PlaywrightTestConfig['use'] = {
+  // Usa el Microsoft Edge instalado en el equipo en lugar del Chromium que
+  // descarga Playwright (`npx playwright install` no está disponible aquí).
+  channel: 'msedge',
   baseURL: servidorActivo().baseURL,
   ignoreHTTPSErrors: true,
   extraHTTPHeaders: {

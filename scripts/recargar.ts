@@ -54,7 +54,7 @@ async function main() {
   const raizReportes = path.resolve(__dirname, '..', 'reports');
   console.log(`[RECARGAS] ${objetivos.length} recarga(s) de $${valor.toLocaleString('es-CO')} contra ${srv.nombre} (paralelo ${paralelo})`);
 
-  const browser = await chromium.launch({ headless: !(args.headed === 'true' || CONFIG.RECARGA_HEADED) });
+  const browser = await chromium.launch({ channel: 'msedge', headless: !(args.headed === 'true' || CONFIG.RECARGA_HEADED) });
   const resultados: Awaited<ReturnType<typeof recargarPse>>[] = [];
   try {
     const cola = [...objetivos];

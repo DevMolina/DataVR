@@ -23,6 +23,8 @@ Proyecto con tres partes independientes:
 npm install
 ```
 
+No hace falta `npx playwright install`: el navegador configurado es el **Microsoft Edge** instalado en el equipo (`channel: 'msedge'` en `playwright.use.shared.ts` y en `scripts/recargar.ts`).
+
 ---
 
 ## Configuración
