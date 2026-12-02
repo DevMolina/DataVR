@@ -1,14 +1,69 @@
 import type { FormatoPlaca } from './src/generators/userGenerator';
 import { servidorActivo } from './src/config/servidores';
 
-export const CONFIG = {
-  // --- Cantidad de usuarios a generar ---
-  TOTAL_NATURAL: 5,   // Personas naturales (CC)
-  TOTAL_JURIDICO: 5,   // Personas jurídicas (NIT)
+// Modo de creación del runner masivo (runner/crear-usuarios.spec.ts):
+//  - 'con-vehiculo' : el vehículo (plate/category/epc) viaja en el mismo POST usersCl.
+//  - 'sin-vehiculo' : se crea solo el usuario; plate/category/epc se omiten del body.
+//  - 'enrolamiento' : se crea el usuario sin vehículo y luego se le enrolan
+//                     VEHICULOS_POR_USUARIO vehículos
+//                     (login + POST vehicles-manager/api/v1/vehiclesCl/add).
+export const MODOS_CREACION = ['con-vehiculo', 'sin-vehiculo', 'enrolamiento'] as const;
+export type ModoCreacion = (typeof MODOS_CREACION)[number];
 
-  // --- Vehículos por usuario ---
-  MIN_VEHICULOS: 1,
-  MAX_VEHICULOS: 1,    // 1:1 usuario-vehículo por defecto
+// Lectura de overrides por variable de entorno (los define `npm run masivo`,
+// ver scripts/masivo.ts). Si no hay variable se usa el valor por defecto.
+function envEntero(nombre: string, porDefecto: number): number {
+  const valor = process.env[nombre];
+  if (valor === undefined || valor === '') return porDefecto;
+  const n = Number(valor);
+  if (!Number.isInteger(n) || n < 0) {
+    throw new Error(`${nombre}="${valor}" debe ser un entero >= 0`);
+  }
+  return n;
+}
+
+function envModo(porDefecto: ModoCreacion): ModoCreacion {
+  const valor = process.env.MODO;
+  if (!valor) return porDefecto;
+  if (!(MODOS_CREACION as readonly string[]).includes(valor)) {
+    throw new Error(`MODO="${valor}" no reconocido. Valores válidos: ${MODOS_CREACION.join(', ')}`);
+  }
+  return valor as ModoCreacion;
+}
+
+export const CONFIG = {
+  // --- Modo de creación (ver arriba). Override: MODO=... ---
+  MODO: envModo('con-vehiculo'),
+
+  // --- Cantidad de usuarios a generar. Override: TOTAL_NATURAL / TOTAL_JURIDICO ---
+  TOTAL_NATURAL: envEntero('TOTAL_NATURAL', 5),   // Personas naturales (CC)
+  TOTAL_JURIDICO: envEntero('TOTAL_JURIDICO', 5), // Personas jurídicas (NIT)
+
+  // --- Vehículos a enrolar a cada usuario creado (solo MODO 'enrolamiento') ---
+  // Total de la corrida = usuarios × VEHICULOS_POR_USUARIO. Override: VEHICULOS_POR_USUARIO.
+  VEHICULOS_POR_USUARIO: envEntero('VEHICULOS_POR_USUARIO', 1),
+
+  // --- Recarga de saldo por el front (PSE / ePayco de pruebas), ver src/recargas/ ---
+  // RECARGAR: si el runner recarga la cuenta de cada usuario creado. Override: RECARGAR=true.
+  RECARGAR: process.env.RECARGAR === 'true',
+  // Valor en pesos. Si coincide con un valor del combo ($30.000, $80.000,
+  // $100.000, $150.000) se elige de la lista; si no, se usa "Otro Valor".
+  // Override: RECARGA_VALOR.
+  RECARGA_VALOR: envEntero('RECARGA_VALOR', 30000),
+  RECARGA_PSE: {
+    banco: 'BANKA',               // banco de pruebas de PSE
+    bancoTipoDocumento: '1',      // 1 = Cédula de ciudadanía (login del banco)
+    bancoUsuario: '123456',       // credenciales de prueba ePayco/PSE
+    bancoPassword: '1',
+    pagadorId: '123456',
+    ultimos4Cuenta: '3892',       // cuenta de ahorros de pruebas de BANKA
+  },
+  // Mostrar el navegador durante la recarga (depuración). Override: RECARGA_HEADED=true.
+  RECARGA_HEADED: process.env.RECARGA_HEADED === 'true',
+
+  // --- Enrolamiento automático: espera a que la cuenta aparezca en TB_ACCOUNT ---
+  ENROLAMIENTO_REINTENTOS_CUENTA: 5,
+  ENROLAMIENTO_ESPERA_CUENTA_MS: 2000,
 
   // --- Rango de letras iniciales de la placa ---
   // Cascada automáticamente desde el servidor activo (variable de entorno
@@ -19,7 +74,6 @@ export const CONFIG = {
   RANGO_LETRA_INICIAL_PLACA: servidorActivo().rangoLetraInicialPlaca as { desde: string; hasta: string } | null,
 
   // --- Formatos de placa habilitados, como expresiones regulares (se elige una al azar por placa) ---
-  // Por defecto: 3 letras + 3 números (ej. ABC123) y 1 letra + 5 números (ej. A12345).
   // Para forzar un solo formato, dejar un único elemento, ej. [/^[A-Z][0-9]{5}$/].
   FORMATOS_PLACA: [
     /^[A-Z]{3}[0-9]{3}$/,

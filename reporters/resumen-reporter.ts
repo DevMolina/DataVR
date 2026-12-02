@@ -1,25 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Reporter, TestCase, TestResult } from '@playwright/test/reporter';
-import { HTTP_EXITOSO, HTTP_PARCIAL_ENROLAMIENTO_FALLIDO } from '../src/testing/httpCodes';
-
-interface FilaResumen {
-  index: number;
-  tipoDoc: string;
-  documento: string;
-  nombre: string;
-  apellido: string;
-  representante: string;
-  email: string;
-  telefono: string;
-  departamento: string;
-  municipio: string;
-  placa: string;
-  categoria: number;
-  epc: string;
-  http: number;
-  resultado: string;
-}
+import { escribirReportesCorrida, calcularTotales, formatoDuracion, ETIQUETA_ESTADO, FilaUsuario, MetaCorrida } from '../src/reportes';
+import { servidorActivo } from '../src/config/servidores';
+import { CONFIG } from '../config';
 
 interface FilaCasoValidacion {
   documentType: string;
@@ -43,16 +27,23 @@ function timestampArchivo(fecha: Date): string {
 }
 
 // Agrega en el proceso principal los resultados de TODOS los workers (leídos desde
-// el adjunto 'ResumenFila' de cada test) y escribe la tabla final en Markdown.
+// el adjunto 'ResumenFila' de cada test) y escribe los reportes finales:
+//  - runner/: carpeta reports/registros_<servidor>_<fecha>/ con HTML, Markdown y CSV.
+//  - tests/casos-negativos: reports/casos-validacion_<fecha>.md.
 export default class ResumenReporter implements Reporter {
-  private filas: FilaResumen[] = [];
+  private filas: FilaUsuario[] = [];
   private filasValidacion: FilaCasoValidacion[] = [];
+  private inicio = new Date();
+
+  onBegin(): void {
+    this.inicio = new Date();
+  }
 
   onTestEnd(_test: TestCase, result: TestResult): void {
     const attachment = result.attachments.find((a) => a.name === 'ResumenFila');
     if (attachment?.body) {
       try {
-        this.filas.push(JSON.parse(attachment.body.toString('utf-8')) as FilaResumen);
+        this.filas.push(JSON.parse(attachment.body.toString('utf-8')) as FilaUsuario);
       } catch {
         // Adjunto malformado: se ignora esa fila en el resumen.
       }
@@ -82,62 +73,42 @@ export default class ResumenReporter implements Reporter {
 
   private reportarRegistrosCreados(): void {
     this.filas.sort((a, b) => a.index - b.index);
+    const srv = servidorActivo();
+    const meta: MetaCorrida = {
+      servidorId: srv.id,
+      servidor: srv.nombre,
+      baseURL: srv.baseURL,
+      modo: CONFIG.MODO,
+      inicio: this.inicio,
+      fin: new Date(),
+    };
+    const t = calcularTotales(this.filas, meta);
 
-    const total = this.filas.length;
-    const exitosos = this.filas.filter((f) => f.http === HTTP_EXITOSO).length;
-    const parciales = this.filas.filter((f) => f.http === HTTP_PARCIAL_ENROLAMIENTO_FALLIDO).length;
-    const fallidos = total - exitosos - parciales;
-
-    // ── Resumen de consola en formato tabla ──
-    console.log('\n[REPORTE] Resumen de ejecución:');
+    console.log(`\n[REPORTE] ${meta.servidor} · modo ${meta.modo} · ${formatoDuracion(t.duracionMs)}`);
     console.table({
-      Total: total,
-      'Exitosos (200)': exitosos,
-      'Parciales (204, enrolamiento fallido)': parciales,
-      Fallidos: fallidos,
+      Usuarios: t.usuarios,
+      Exitosos: t.exitosos,
+      Parciales: t.parciales,
+      Fallidos: t.fallidos,
+      ...(meta.modo !== 'sin-vehiculo' ? { 'Vehículos OK': `${t.vehiculosOk}/${t.vehiculosPedidos}` } : {}),
     });
     console.table(
       this.filas.map((f, i) => ({
         '#': i + 1,
+        Estado: ETIQUETA_ESTADO[f.estado],
         Tipo: f.tipoDoc,
         Documento: f.documento,
-        'Nombre/Razón Social': f.nombre,
-        Placa: f.placa,
-        HTTP: f.http,
-        Resultado: f.resultado,
+        Nombre: `${f.nombre} ${f.apellido}`.trim(),
+        HTTP: f.httpCreacion,
+        ...(meta.modo !== 'sin-vehiculo'
+          ? { Vehículos: `${f.vehiculos.filter((v) => v.ok).length}/${f.vehiculosPedidos}` }
+          : {}),
       }))
     );
 
-    // ── Tabla Markdown con los datos enviados en cada petición ──
-    const encabezados = ['#', 'Tipo', 'Documento', 'Nombre/Razón Social', 'Apellido', 'Repr. Legal', 'Email', 'Teléfono', 'Departamento', 'Municipio', 'Placa', 'Categoría', 'EPC', 'HTTP', 'Resultado'];
-    const filasMd = this.filas.map((f, i) =>
-      `| ${[i + 1, f.tipoDoc, f.documento, f.nombre, f.apellido, f.representante, f.email, f.telefono, f.departamento, f.municipio, f.placa, f.categoria, f.epc, f.http, f.resultado].map(celda).join(' | ')} |`
-    );
-
-    const fecha = new Date();
-    const lineas = [
-      '# Resumen de registros creados',
-      '',
-      `Generado: ${fecha.toISOString()}`,
-      '',
-      `- Total: ${total}`,
-      `- Exitosos (200): ${exitosos}`,
-      `- Parciales (204, enrolamiento fallido): ${parciales}`,
-      `- Fallidos: ${fallidos}`,
-      '',
-      `| ${encabezados.join(' | ')} |`,
-      `|${encabezados.map(() => '---').join('|')}|`,
-      ...filasMd,
-      '',
-    ];
-
-    const outDir = path.resolve(__dirname, '..', 'reports');
-    fs.mkdirSync(outDir, { recursive: true });
-    // Un archivo nuevo por corrida (no se sobrescribe la corrida anterior).
-    const outPath = path.join(outDir, `resumen-registros_${timestampArchivo(fecha)}.md`);
-    fs.writeFileSync(outPath, lineas.join('\n'), 'utf-8');
-
-    console.log(`[REPORTE] Resumen Markdown generado en: ${outPath}\n`);
+    const dir = escribirReportesCorrida(this.filas, meta, path.resolve(__dirname, '..', 'reports'));
+    console.log(`[REPORTE] Reportes generados en: ${dir}`);
+    console.log(`[REPORTE]   HTML: ${path.join(dir, 'reporte.html')}\n`);
   }
 
   // Resumen de tests/casos-negativos/*: por cada campo mutado, compara el

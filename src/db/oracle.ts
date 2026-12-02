@@ -99,11 +99,14 @@ export async function emailExiste(email: string): Promise<boolean> {
   }
 }
 
-// Trae los EPC disponibles para asignar a vehículos nuevos: EPCs del
-// inventario del ministerio que aún no están asociados a ningún tag ya
-// registrado (NOT IN contra officevr.tag.EQUIPMENTOBUID). Reemplaza al
-// antiguo archivo estático data/epc-list.txt — la lista ahora se toma en
-// vivo de Oracle en vez de mantenerse a mano.
+// Trae los EPC disponibles para asignar a vehículos nuevos.
+//
+// EPC y TID son identificadores DISTINTOS del mismo tag físico, y la relación
+// entre ambos está en el inventario (OFFICEVR.TB_TAG_EPC_INVENTARIO: columnas
+// EPC_MINISTERIO y TID). TAG.EQUIPMENTOBUID guarda el TID (no el EPC) del tag
+// ya asignado a un vehículo. Por eso la disponibilidad se resuelve por TID:
+// se devuelve el EPC_MINISTERIO de los registros de inventario cuyo TID no
+// aparece en TAG.EQUIPMENTOBUID. El EPC nunca se compara con EQUIPMENTOBUID.
 export async function obtenerEpcsDisponibles(): Promise<string[]> {
   const p = await getPool();
   const connection = await p.getConnection();

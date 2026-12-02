@@ -1,114 +1,248 @@
+// Runner de creación masiva de usuarios (npm run masivo / npm run test:masivo).
+// Comportamiento según CONFIG.MODO (ver config.ts):
+//  - 'con-vehiculo' : POST usersCl con plate/category/epc en el body.
+//  - 'sin-vehiculo' : POST usersCl omitiendo plate/category/epc.
+//  - 'enrolamiento' : POST usersCl sin vehículo y luego, por cada usuario
+//                     creado, login + POST vehiclesCl/add con N vehículos
+//                     (N = VEHICULOS_POR_USUARIO).
+// En todos los modos, antes del alta se verifica en CONTACTS que el
+// documento y el email no estén registrados (si lo están, se regeneran):
+// el runner siempre crea usuarios NUEVOS.
 import { test, expect } from '@playwright/test';
 import { faker } from '@faker-js/faker';
-import { generarRegistros, RegistroUsuario } from '../src/generators/userGenerator';
+import { generarRegistros, sinVehiculo, RegistroUsuario } from '../src/generators/userGenerator';
 import { cerrarPoolOracle } from '../src/db/oracle';
-import { HTTP_EXITOSO, HTTP_PARCIAL_ENROLAMIENTO_FALLIDO, esResultadoAceptable, etiquetaResultado } from '../src/testing/httpCodes';
-import { validarFormatoRegistro, asegurarPlacaUnica, asegurarContactoUnico, AttachFn } from '../src/testing/registroHelpers';
+import { HTTP_EXITOSO, esResultadoAceptable } from '../src/testing/httpCodes';
+import { validarFormatoRegistro, asegurarPlacaUnica, asegurarContactoUnico, describirVerificacion, AttachFn } from '../src/testing/registroHelpers';
 import { leerEpcsCacheados } from '../src/testing/epcCache';
+import { enrolarVehiculosUsuario, reservarPlacas, esperarCuenta, PlacaReservada } from '../src/enrolamiento/agregarVehiculo';
+import { recargarPse } from '../src/recargas/recargaPse';
+import { FilaUsuario, ETIQUETA_ESTADO } from '../src/reportes/tipos';
+import { CONFIG } from '../config';
 
 // Semilla fija: garantiza que faker genere los mismos datos en el proceso
 // de colección de tests y en el worker de ejecución (evita "Test not found").
 faker.seed(42);
 
-// ---- EPCs: se toman de Oracle, cacheados por globalSetup.ts antes de que
-// este módulo se cargue (ver src/testing/epcCache.ts) ----
+const MODO = CONFIG.MODO;
+
+// ---- EPCs: se toman de Oracle, cacheados por globalSetup.ts ----
 const epcs: string[] = leerEpcsCacheados();
 
-// ---- Generación de datos (en tiempo de carga del módulo) ----
-const registros: RegistroUsuario[] = generarRegistros(epcs);
-
-console.log(`\n[INICIO] Registros a crear: ${registros.length}`);
-console.log(`[INICIO] EPCs disponibles : ${epcs.length}`);
-
-// ---- Un test por registro → aparece individualmente en el reporte HTML ----
-for (const [index, registro] of registros.entries()) {
-  const label = `[${index + 1}/${registros.length}] ${registro.documentType} ${registro.identifier} — ${registro.firstName} ${registro.lastName}`.trim();
-
-  test(label, async ({ request }, testInfo) => {
-    const attach: AttachFn = (name, opts) => testInfo.attach(name, opts);
-    validarFormatoRegistro(registro);
-    await asegurarPlacaUnica(registro, attach);
-    await asegurarContactoUnico(registro, attach);
-
-    // Los datos de ubicación se envían vacíos en este runner. Se sobreescriben
-    // aquí (y no en el generador) porque tests/ usa el mismo generador como
-    // base válida para sus mutaciones.
-    const payload = { ...registro, address: '', country: '', department: '', locationId: '' };
-    const requestBody = JSON.stringify(payload, null, 2);
-
-    const response = await request.post('/settings-users/api/v1/usersCl', {
-      data: payload,
-    });
-
-    const responseBody = await response.json().catch(() => ({}));
-    const responseText = JSON.stringify(responseBody, null, 2);
-    const status = response.status();
-    const resultado = etiquetaResultado(status);
-
-    // ── Adjuntos visibles en el reporte HTML ──
-    await testInfo.attach('Request', {
-      contentType: 'application/json',
-      body: Buffer.from(requestBody),
-    });
-    await testInfo.attach(`Response HTTP ${status}`, {
-      contentType: 'application/json',
-      body: Buffer.from(responseText),
-    });
-
-    // Fila de datos para el resumen Markdown final (leída por reporters/resumen-reporter.ts)
-    await testInfo.attach('ResumenFila', {
-      contentType: 'application/json',
-      body: Buffer.from(JSON.stringify({
-        index,
-        tipoDoc: registro.documentType,
-        documento: registro.identifier,
-        nombre: registro.firstName,
-        apellido: registro.lastName,
-        representante: registro.legalRepresentativeName ?? '',
-        email: registro.email,
-        telefono: registro.phone,
-        departamento: payload.department,
-        municipio: payload.locationId,
-        placa: registro.plate,
-        categoria: registro.category,
-        epc: registro.epc,
-        http: status,
-        resultado,
-      })),
-    });
-
-    // ── Anotación visible junto al título en el listado del reporte ──
-    // El texto del resultado va en "type" (no solo en "description") porque el
-    // reporte HTML de Playwright muestra el "type" como badge directamente en la
-    // fila de la lista; la "description" solo se ve al entrar al detalle.
-    testInfo.annotations.push({ type: resultado, description: `HTTP ${status} — ${registro.identifier}` });
-
-    // ── Log en consola ──
-    if (status === HTTP_PARCIAL_ENROLAMIENTO_FALLIDO) {
-      console.warn(`⚠ ${registro.identifier} | ${registro.email} | placa: ${registro.plate} | HTTP 204 (registro OK, enrolamiento FALLIDO)`);
-      console.warn(`  REQUEST : ${requestBody}`);
-      console.warn(`  RESPONSE: ${responseText}`);
-    } else if (status === HTTP_EXITOSO) {
-      console.log(`✓ ${registro.identifier} | ${registro.email} | placa: ${registro.plate}`);
-      console.log(`  REQUEST : ${requestBody}`);
-      console.log(`  RESPONSE: ${responseText}`);
-    } else {
-      console.error(`✗ ${registro.identifier} | HTTP ${status}`);
-      console.error(`  REQUEST : ${requestBody}`);
-      console.error(`  RESPONSE: ${responseText}`);
-    }
-
-    expect(
-      esResultadoAceptable(status),
-      `HTTP ${status} → ${responseText}`
-    ).toBe(true);
-  });
+// ---- Plan de la corrida (en tiempo de carga del módulo, determinista) ----
+interface PlanUsuario {
+  registro: RegistroUsuario;
+  vehiculos: number;        // vehículos a crear/enrolar para este usuario
+  epcsEnrolamiento: string[]; // solo MODO 'enrolamiento'
 }
 
-// El resumen agregado (Exitosos/Parciales/Fallidos + tabla Markdown) lo genera
-// reporters/resumen-reporter.ts en onEnd(), ya que se ejecuta una sola vez en el
-// proceso principal con los resultados de TODOS los workers (aquí, con
-// `workers: 3`, un afterAll por worker solo vería un subconjunto de registros).
+const registros = generarRegistros(epcs);
+let cursorEpc = 0;
+const planes: PlanUsuario[] = registros.map((registro) => {
+  if (MODO !== 'enrolamiento') {
+    return { registro, vehiculos: MODO === 'con-vehiculo' ? 1 : 0, epcsEnrolamiento: [] };
+  }
+  const vehiculos = CONFIG.VEHICULOS_POR_USUARIO;
+  // Cada vehículo enrolado necesita un EPC propio: no se reutilizan en ciclo.
+  const asignados = epcs.slice(cursorEpc, cursorEpc + vehiculos);
+  cursorEpc += vehiculos;
+  return { registro, vehiculos, epcsEnrolamiento: asignados };
+});
+
+const totalVehiculos = planes.reduce((s, p) => s + p.vehiculos, 0);
+console.log(`\n[INICIO] Modo: ${MODO}`);
+console.log(`[INICIO] Usuarios a crear: ${planes.length}`);
+if (MODO !== 'sin-vehiculo') console.log(`[INICIO] Vehículos: ${totalVehiculos}`);
+console.log(`[INICIO] EPCs disponibles: ${epcs.length}`);
+if (MODO === 'enrolamiento' && totalVehiculos > epcs.length) {
+  console.warn(`[ADVERTENCIA] Se piden ${totalVehiculos} vehículos pero solo hay ${epcs.length} EPCs libres: los sobrantes fallarán.`);
+}
+
+// Placas ya usadas por este worker (evita repetir placa entre usuarios del mismo worker).
+const placasUsadas = new Set<string>();
+
+function mensajeDeRespuesta(body: unknown): string {
+  if (body && typeof body === 'object') {
+    const b = body as Record<string, unknown>;
+    for (const k of ['message', 'mensaje', 'error', 'detail', 'description']) {
+      if (typeof b[k] === 'string' && b[k]) return b[k] as string;
+    }
+  }
+  return '';
+}
+
+// ---- Un test por usuario → aparece individualmente en el reporte HTML de Playwright ----
+for (const [index, plan] of planes.entries()) {
+  const { registro } = plan;
+  const sufijo = MODO === 'enrolamiento' ? ` (+${plan.vehiculos} veh.)` : '';
+  const label = `[${index + 1}/${planes.length}] ${registro.documentType} ${registro.identifier} — ${`${registro.firstName} ${registro.lastName}`.trim()}${sufijo}`;
+
+  test(label, async ({ request, browser }, testInfo) => {
+    // Cada vehículo enrolado agrega login/consultas: se amplía el timeout.
+    test.setTimeout(30_000 + plan.vehiculos * 20_000 +
+      (MODO === 'enrolamiento' ? CONFIG.ENROLAMIENTO_REINTENTOS_CUENTA * CONFIG.ENROLAMIENTO_ESPERA_CUENTA_MS : 0) +
+      (CONFIG.RECARGAR ? 240_000 : 0));
+
+    const attach: AttachFn = (name, opts) => testInfo.attach(name, opts);
+    const inicio = Date.now();
+    const fila: FilaUsuario = {
+      index,
+      modo: MODO,
+      tipoDoc: registro.documentType,
+      documento: registro.identifier,
+      nombre: registro.firstName,
+      apellido: registro.lastName,
+      representante: registro.legalRepresentativeName ?? '',
+      email: registro.email,
+      telefono: registro.phone,
+      verificacionBD: 'No verificado',
+      httpCreacion: 0,
+      estado: 'fallido',
+      mensaje: '',
+      cuenta: '',
+      vehiculosPedidos: plan.vehiculos,
+      vehiculos: [],
+      duracionMs: 0,
+    };
+    let errorInesperado: unknown;
+
+    try {
+      validarFormatoRegistro(registro);
+      // Verificación en BD: las placas deben ser nuevas (no existir en TAG) ANTES
+      // de consumir el alta del usuario.
+      let verificacionPlacaAlta = '';
+      let placasReservadas: PlacaReservada[] = [];
+      if (MODO === 'con-vehiculo') {
+        verificacionPlacaAlta = await asegurarPlacaUnica(registro, attach, placasUsadas);
+      } else if (MODO === 'enrolamiento') {
+        placasReservadas = await reservarPlacas(plan.vehiculos, placasUsadas);
+      }
+      // Verificación en BD: el usuario debe ser nuevo (documento y email libres en CONTACTS).
+      fila.verificacionBD = 'Error al consultar CONTACTS';
+      const verificacion = await asegurarContactoUnico(registro, attach);
+      fila.verificacionBD = describirVerificacion(verificacion, registro);
+      fila.documento = registro.identifier;
+      fila.email = registro.email;
+
+      // Ubicación vacía en el runner (se sobreescribe aquí y no en el generador
+      // porque tests/ usa el mismo generador como base válida para sus mutaciones).
+      const base = { ...registro, address: '', country: '', department: '', locationId: '' };
+      const payload = MODO === 'con-vehiculo' ? base : sinVehiculo(base);
+
+      const inicioAlta = Date.now();
+      const response = await request.post('/settings-users/api/v1/usersCl', { data: payload });
+      const duracionAlta = Date.now() - inicioAlta;
+      const responseBody = await response.json().catch(() => ({}));
+      const status = response.status();
+
+      fila.httpCreacion = status;
+      fila.request = payload;
+      fila.response = responseBody;
+      await attach('Request', { contentType: 'application/json', body: Buffer.from(JSON.stringify(payload, null, 2)) });
+      await attach(`Response HTTP ${status}`, { contentType: 'application/json', body: Buffer.from(JSON.stringify(responseBody, null, 2)) });
+
+      if (!esResultadoAceptable(status)) {
+        fila.estado = 'fallido';
+        fila.mensaje = `Alta rechazada (HTTP ${status})${mensajeDeRespuesta(responseBody) ? `: ${mensajeDeRespuesta(responseBody)}` : ''}`;
+      } else if (MODO === 'con-vehiculo') {
+        const ok = status === HTTP_EXITOSO;
+        fila.vehiculos.push({
+          origen: 'alta',
+          placa: registro.plate,
+          categoria: registro.category,
+          epc: registro.epc,
+          cuenta: '',
+          http: status,
+          ok,
+          mensaje: ok ? 'Enrolado en el alta' : 'Usuario creado, enrolamiento fallido (HTTP 204)',
+          verificacionBD: verificacionPlacaAlta,
+          duracionMs: duracionAlta,
+        });
+        fila.estado = ok ? 'exitoso' : 'parcial';
+        fila.mensaje = ok ? 'Usuario y vehículo creados' : 'Usuario creado, enrolamiento fallido';
+      } else if (MODO === 'sin-vehiculo') {
+        fila.estado = 'exitoso';
+        fila.mensaje = `Usuario creado sin vehículo (HTTP ${status})`;
+      } else {
+        // MODO 'enrolamiento': enrolar vehículos al usuario recién creado.
+        const res = await enrolarVehiculosUsuario(request, {
+          identifier: registro.identifier,
+          cantidad: plan.vehiculos,
+          epcs: plan.epcsEnrolamiento,
+          placasUsadas,
+          placasReservadas,
+          reintentosCuenta: CONFIG.ENROLAMIENTO_REINTENTOS_CUENTA,
+          esperaCuentaMs: CONFIG.ENROLAMIENTO_ESPERA_CUENTA_MS,
+        });
+        fila.cuenta = res.account;
+        fila.vehiculos = res.intentos.map((i) => ({
+          origen: 'enrolamiento' as const,
+          placa: i.plate,
+          categoria: i.category,
+          epc: i.epc,
+          cuenta: i.account,
+          http: i.http,
+          ok: i.ok,
+          mensaje: i.mensaje,
+          verificacionBD: i.verificacionPlaca,
+          duracionMs: i.duracionMs,
+          request: i.requestBody ?? undefined,
+          response: i.responseBody ?? undefined,
+        }));
+        await attach('Enrolamiento', { contentType: 'application/json', body: Buffer.from(JSON.stringify(res, null, 2)) });
+
+        const okCount = fila.vehiculos.filter((v) => v.ok).length;
+        fila.estado = okCount === plan.vehiculos ? 'exitoso' : 'parcial';
+        fila.mensaje = res.error
+          ? `Usuario creado; enrolamiento no realizado: ${res.error}`
+          : `Usuario creado; ${okCount}/${plan.vehiculos} vehículos enrolados`;
+      }
+
+      // Recarga de saldo por el front (opcional): solo si el usuario se creó.
+      if (CONFIG.RECARGAR && fila.estado !== 'fallido') {
+        if (!fila.cuenta) {
+          fila.cuenta = (await esperarCuenta(
+            registro.identifier, CONFIG.ENROLAMIENTO_REINTENTOS_CUENTA, CONFIG.ENROLAMIENTO_ESPERA_CUENTA_MS
+          )) ?? '';
+        }
+        const recarga = await recargarPse(browser, {
+          identifier: registro.identifier,
+          password: CONFIG.PASSWORD,
+          valor: CONFIG.RECARGA_VALOR,
+          cuenta: fila.cuenta || undefined,
+        }, testInfo.outputPath('capturas'));
+        fila.recarga = recarga;
+        fila.cuenta ||= recarga.cuenta;
+        if (recarga.captura) await testInfo.attach('Recarga - error', { path: recarga.captura, contentType: 'image/png' });
+        if (recarga.ok) {
+          fila.mensaje += `; recarga $${recarga.valor.toLocaleString('es-CO')} aprobada por el banco (${recarga.estadoViaRapida || 'sin estado'} en Vía Rápida)`;
+        } else {
+          fila.estado = 'parcial';
+          fila.mensaje += `; recarga fallida: ${recarga.mensaje}`;
+        }
+      }
+    } catch (e) {
+      errorInesperado = e;
+      fila.estado = 'fallido';
+      fila.mensaje = `Error: ${(e as Error).message}`;
+    } finally {
+      fila.duracionMs = Date.now() - inicio;
+      // Fila para los reportes finales (reporters/resumen-reporter.ts). Se
+      // adjunta siempre, incluso si hubo error, para que no desaparezca del reporte.
+      await attach('ResumenFila', { contentType: 'application/json', body: Buffer.from(JSON.stringify(fila)) });
+      testInfo.annotations.push({ type: ETIQUETA_ESTADO[fila.estado], description: fila.mensaje });
+
+      const icono = fila.estado === 'exitoso' ? '✓' : fila.estado === 'parcial' ? '⚠' : '✗';
+      const log = fila.estado === 'fallido' ? console.error : fila.estado === 'parcial' ? console.warn : console.log;
+      log(`${icono} ${fila.tipoDoc} ${fila.documento} | ${fila.email} | ${fila.mensaje}`);
+    }
+
+    if (errorInesperado) throw errorInesperado;
+    // Solo falla el test si el usuario no se creó; los enrolamientos fallidos
+    // quedan como "Parcial" (igual que el HTTP 204).
+    expect(fila.estado, fila.mensaje).not.toBe('fallido');
+  });
+}
 
 // ---- Cierre del pool de conexiones Oracle ----
 test.afterAll(async () => {

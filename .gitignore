@@ -7,3 +7,4 @@ playwright-report-runner/
 .env.vr1
 .env.vr2
 .env.vr3
+playwright-report/

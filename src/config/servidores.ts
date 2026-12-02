@@ -19,6 +19,9 @@ export interface ServidorConfig {
   // de este servidor (ORACLE_USER/ORACLE_PASSWORD/ORACLE_CONNECT_STRING).
   envFile: string;
   rangoLetraInicialPlaca: RangoLetraInicial;
+  // URL del front (portal de clientes), usada para automatizar recargas
+  // (src/recargas/). null = aún no configurada para este servidor.
+  frontURL: string | null;
 }
 
 export const SERVIDORES: Record<ServidorId, ServidorConfig> = {
@@ -28,6 +31,7 @@ export const SERVIDORES: Record<ServidorId, ServidorConfig> = {
     baseURL: 'https://192.168.80.32:8760',
     envFile: '.env.vr1',
     rangoLetraInicialPlaca: { desde: 'A', hasta: 'F' },
+    frontURL: null,
   },
   vr2: {
     id: 'vr2',
@@ -35,6 +39,7 @@ export const SERVIDORES: Record<ServidorId, ServidorConfig> = {
     baseURL: 'https://192.168.110.3:8760',
     envFile: '.env.vr2',
     rangoLetraInicialPlaca: { desde: 'G', hasta: 'L' },
+    frontURL: null,
   },
   vr3: {
     id: 'vr3',
@@ -42,6 +47,7 @@ export const SERVIDORES: Record<ServidorId, ServidorConfig> = {
     baseURL: 'https://tstviarapida.co:8760',
     envFile: '.env.vr3',
     rangoLetraInicialPlaca: { desde: 'M', hasta: 'Z' },
+    frontURL: 'https://tstviarapida.co:8084/viaRapida-plus/#/',
   },
 };
 

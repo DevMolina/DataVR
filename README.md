@@ -2,7 +2,7 @@
 
 Proyecto con tres partes independientes:
 
-- **`runner/`** — herramienta de creación masiva de usuarios/vehículos de prueba (`POST /settings-users/api/v1/usersCl`; personas naturales y jurídicas colombianas, con dígito de verificación DIAN). No es una suite de validación: es un runner que consume el endpoint para poblar datos. Su comportamiento es estable y no cambia al agregar casos de prueba nuevos.
+- **`runner/`** — herramienta de creación masiva de usuarios (con vehículo en el alta, sin vehículo, o con enrolamiento automático de vehículos después del alta — ver [Modos de creación](#modos-de-creación)) (`POST /settings-users/api/v1/usersCl`; personas naturales y jurídicas colombianas, con dígito de verificación DIAN). No es una suite de validación: es un runner que consume el endpoint para poblar datos. Su comportamiento es estable y no cambia al agregar casos de prueba nuevos.
 - **`tests/`** — casos de prueba reales del endpoint (formato, límites, positivos y negativos) que evalúan cómo responde el API ante distintos escenarios. Ver [Casos de prueba del endpoint](#casos-de-prueba-del-endpoint).
 - **`scripts/agregar-vehiculo.ts`** — agrega vehículos adicionales a un usuario **ya creado** (login + `POST vehicles-manager/api/v1/vehiclesCl/add`), un flujo distinto al de creación. Ver [Agregar vehículos a un usuario existente](#agregar-vehículos-a-un-usuario-existente).
 
@@ -31,16 +31,16 @@ npm install
 
 Este proyecto corre contra tres servidores (Vía Rápida 1/2/3), cada uno con su propia URL, credenciales Oracle y rango de letra de placa — ver [Múltiples servidores (Vía Rápida)](#múltiples-servidores-vía-rápida) para el detalle completo. La URL base ya no se edita directamente: cascada desde la variable de entorno `SERVIDOR` a través de `src/config/servidores.ts`.
 
-### 2. Cantidad de usuarios
+### 2. Cantidad de usuarios y modo
 
-Editar `config.ts`:
+Valores por defecto en `config.ts` (todos se pueden sobreescribir por corrida con `npm run masivo -- ...`, ver [Modos de creación](#modos-de-creación)):
 
 ```typescript
-TOTAL_NATURAL: 25,   // Personas naturales (CC) — 10 dígitos, sin dígito de verificación
-TOTAL_JURIDICO: 25,  // Personas jurídicas (NIT) — 9 dígitos + dígito de verificación DIAN
+MODO: 'con-vehiculo',  // con-vehiculo | sin-vehiculo | enrolamiento   (env MODO)
+TOTAL_NATURAL: 5,      // Personas naturales (CC)                       (env TOTAL_NATURAL)
+TOTAL_JURIDICO: 5,     // Personas jurídicas (NIT)                       (env TOTAL_JURIDICO)
+VEHICULOS_POR_USUARIO: 1, // Vehículos a enrolar a cada usuario (modo enrolamiento) (env VEHICULOS_POR_USUARIO)
 ```
-
-> Cada usuario genera un vehículo. El total de peticiones al API es `TOTAL_NATURAL + TOTAL_JURIDICO`.
 
 ### 3. EPCs
 
@@ -54,7 +54,9 @@ SELECT ttei.EPC_MINISTERIO
  ORDER BY ttei.EPC_MINISTERIO DESC
 ```
 
-Es decir, EPCs del inventario del ministerio que todavía no están asociados a ningún tag ya registrado. Si hay menos EPCs disponibles que usuarios, se reutilizan en ciclo (igual que antes); si Oracle no devuelve ninguno, el campo `epc` se envía como cadena vacía.
+**EPC y TID no son lo mismo:** son dos identificadores distintos del mismo tag físico, y la relación entre ambos está en el inventario (`TB_TAG_EPC_INVENTARIO`: `EPC_MINISTERIO` ↔ `TID`). `TAG.EQUIPMENTOBUID` guarda el **TID** del tag ya asignado, no el EPC. Por eso la consulta compara TID con TID (`ttei.tid` contra `EQUIPMENTOBUID`) y devuelve el `EPC_MINISTERIO` de los tags del inventario que todavía no están en `TAG`. El EPC nunca se compara directamente con `EQUIPMENTOBUID`.
+
+En modo `con-vehiculo`, si hay menos EPCs disponibles que usuarios se reutilizan en ciclo; si Oracle no devuelve ninguno, el campo `epc` se envía como cadena vacía. En modo `enrolamiento` no se reutilizan: cada vehículo recibe un EPC distinto.
 
 Como esta consulta es asíncrona y las suites arman su lista de tests de forma síncrona al cargar el módulo (ver `### 7`), el valor se cachea en disco (`.cache/epcs.json`, en `.gitignore`) por un paso previo antes de que los specs lo lean:
 
@@ -70,8 +72,9 @@ Para revisar cuántos EPCs hay disponibles sin correr una suite completa: `npm r
 | `ADVISOR_ID`    | ID del asesor asignado a cada usuario        | `1049625159`      |
 | `PASSWORD`      | Contraseña para todos los usuarios creados   | `Thoma$2025`      |
 | `FISCAL_RESPONS`| Responsabilidad fiscal (código interno)      | `2`               |
-| `MIN_VEHICULOS` | Mínimo de vehículos por usuario              | `1`               |
-| `MAX_VEHICULOS` | Máximo de vehículos por usuario              | `1`               |
+| `VEHICULOS_POR_USUARIO` | Vehículos a enrolar a cada usuario creado (modo `enrolamiento`). Total de la corrida = usuarios × N | `1` |
+| `ENROLAMIENTO_REINTENTOS_CUENTA` | Reintentos para encontrar la cuenta en `TB_ACCOUNT` tras el alta | `5` |
+| `ENROLAMIENTO_ESPERA_CUENTA_MS` | Espera entre reintentos | `2000` |
 
 ### 5. Formato de placa, como expresión regular (`config.ts`)
 
@@ -141,7 +144,7 @@ Toda esta tabla vive en un solo lugar, `src/config/servidores.ts` — **no se ed
 
 ### Cómo elegir el servidor
 
-Cada script `npm run test*` tiene una variante `:vr1` / `:vr2` / `:vr3` que fija `SERVIDOR` por vos (vía [`cross-env`](https://www.npmjs.com/package/cross-env), funciona igual en PowerShell, bash o CI):
+Lo más simple es `npm run masivo -- --servidor vr1` (runner masivo). Además, `test` y `test:masivo` tienen variantes `:vr1` / `:vr2` / `:vr3` que fijan `SERVIDOR` por vos (vía [`cross-env`](https://www.npmjs.com/package/cross-env), funciona igual en PowerShell, bash o CI):
 
 ```bash
 npm run test:masivo:vr1       # runner de creación masiva contra Vía Rápida 1
@@ -149,8 +152,8 @@ npm run test:masivo:vr2       # contra Vía Rápida 2
 npm run test:masivo:vr3       # contra Vía Rápida 3
 
 npm run test:vr1              # todos los casos de prueba (tests/) contra Vía Rápida 1
-npm run test:negativos:vr2    # solo casos-negativos contra Vía Rápida 2
-npm run test:positivos:vr3    # solo casos-positivos contra Vía Rápida 3
+npx cross-env SERVIDOR=vr2 npm run test:negativos   # solo casos-negativos contra Vía Rápida 2
+npx cross-env SERVIDOR=vr3 npm run test:positivos   # solo casos-positivos contra Vía Rápida 3
 ```
 
 Si corrés un script **sin** sufijo (`npm test`, `npm run test:masivo`, etc.), se usa Vía Rápida 3 por defecto — es el servidor que ya estaba hardcodeado antes de esta mejora, así que nada de lo que ya tenías configurado cambia si no usás los sufijos nuevos.
@@ -175,6 +178,42 @@ Agregar una entrada nueva a `SERVIDORES` en `src/config/servidores.ts` (id, nomb
 
 ---
 
+## Modos de creación
+
+El runner masivo (`runner/crear-usuarios.spec.ts`) trabaja en uno de tres modos:
+
+| Modo | Qué hace | Vehículos |
+|------|----------|-----------|
+| `con-vehiculo` (defecto) | `POST usersCl` con `plate`/`category`/`epc` en el body (comportamiento histórico). | 1 por usuario, en el alta |
+| `sin-vehiculo` | `POST usersCl` **omitiendo** `plate`, `category` y `epc`. Solo crea el usuario. | 0 |
+| `enrolamiento` | Crea el usuario sin vehículo y, si el alta fue aceptada, espera a que aparezca su cuenta en `TB_ACCOUNT`, hace login como él y enrola N vehículos con `POST vehicles-manager/api/v1/vehiclesCl/add` (mismo flujo que `agregar-vehiculo`). | `VEHICULOS_POR_USUARIO` por usuario, cada uno con EPC propio |
+
+La forma más simple de elegir modo, servidor y cantidades es el lanzador:
+
+```bash
+npm run masivo -- --help
+npm run masivo -- --servidor vr1 --modo sin-vehiculo --naturales 10 --juridicos 0
+npm run masivo -- --servidor vr2 --modo enrolamiento --naturales 5 --juridicos 5 --vehiculos 2
+npm run masivo -- --servidor vr3 --modo con-vehiculo --workers 2
+```
+
+**Siempre se crean usuarios nuevos:** en los tres modos, antes de cada alta se consulta `CONTACTS` (`USER_ID` y `EMAIL`). Si el documento o el email ya están registrados, se genera otro y se vuelve a consultar hasta que esté libre. El reporte muestra, por usuario, el resultado de esa verificación y si hubo que regenerar algún dato.
+
+**Siempre se envían placas nuevas:** antes de enviar cualquier vehículo se consulta `TAG.VEHICLELICENCEPLATENUMBER`. Si la placa ya existe, o ya se usó en esta corrida, se genera otra (respetando `FORMATOS_PLACA` y el rango de letra del servidor) y se vuelve a consultar.
+
+- `con-vehiculo`: la placa se verifica antes del alta en `usersCl`.
+- `enrolamiento`: las `VEHICULOS_POR_USUARIO` placas se reservan y verifican **antes del alta del usuario**. Si no se consiguen placas libres, el usuario no se crea. Justo antes de cada `vehiclesCl/add` se vuelve a confirmar en `TAG` que la placa sigue libre.
+
+Cada vehículo del reporte trae la columna "Verificación TAG" con la placa final y las que se descartaron, con el motivo.
+
+Resultado por usuario:
+
+- **Exitoso**: usuario creado y todos sus vehículos (si aplica) enrolados.
+- **Parcial**: usuario creado, pero algún vehículo falló (HTTP 204 en `con-vehiculo`, o enrolamiento fallido / cuenta no encontrada / login fallido en `enrolamiento`). No hace fallar el test.
+- **Fallido**: el alta del usuario fue rechazada o hubo un error antes de enviarla. Hace fallar el test.
+
+En modo `enrolamiento` cada vehículo necesita un EPC libre distinto: si se piden más vehículos que EPCs disponibles, al inicio se imprime una advertencia y los sobrantes quedan como fallidos.
+
 ## Ejecución
 
 ```bash
@@ -187,7 +226,8 @@ npm run test:positivos
 npm run test:negativos
 
 # Runner de creación masiva de datos de prueba (runner/) — acción explícita y separada
-npm run test:masivo
+npm run masivo -- --servidor vr1 --modo enrolamiento
+npm run test:masivo          # equivalente con los valores por defecto de config.ts
 
 # Ver el reporte HTML de la última corrida
 npm run report            # de npm test (tests/)
@@ -223,9 +263,18 @@ Para abrir el reporte manualmente:
 npm run report
 ```
 
-### Resumen en Markdown
+### Reportes de la corrida masiva
 
-Al finalizar la ejecución, `reporters/resumen-reporter.ts` agrega los resultados de todos los `workers` y genera `reports/resumen-registros_<fecha>_<hora>.md` (ej. `resumen-registros_2026-08-25_15-39-25.md`): una tabla con los datos enviados en cada petición (documento, nombre, email, teléfono, placa, categoría, EPC, etc.), el código HTTP y el resultado (Exitoso / Parcial / Fallido), más los totales. Cada corrida de `npm test` genera un archivo nuevo, no se sobrescribe el de corridas anteriores. Es una carpeta generada (`reports/` está en `.gitignore`).
+Al finalizar, `reporters/resumen-reporter.ts` junta los resultados de todos los `workers` y escribe una carpeta nueva por corrida, `reports/registros_<servidor>_<fecha>_<hora>/` (`reports/` está en `.gitignore`). Lo generan los módulos de `src/reportes/`:
+
+| Archivo | Contenido |
+|---------|-----------|
+| `reporte.html` | Un solo archivo, sin dependencias: servidor, modo, duración, totales, filtros por estado, búsqueda (documento, nombre, email, placa, EPC) y, al hacer clic en un usuario, sus vehículos y el request/response de cada llamada. |
+| `resumen.md` | Totales, tabla de usuarios, vehículos agrupados por usuario y una sección de errores y advertencias. |
+| `usuarios.csv` | Una fila por usuario. Separador `;` y UTF-8 con BOM, para abrirlo directo en Excel. |
+| `vehiculos.csv` | Una fila por vehículo (no se genera en modo `sin-vehiculo`). |
+
+Los usuarios que fallan por un error (Oracle, validación de formato, etc.) también aparecen en el reporte, con el mensaje del error.
 
 ---
 
@@ -274,6 +323,35 @@ Para agregar un caso nuevo: añadir una entrada a `CASOS_NEGATIVOS` (o `CASOS_PO
 
 ---
 
+## Recargas de saldo (PSE por el front)
+
+No hay API directa para recargar: `src/recargas/recargaPse.ts` automatiza el **portal de clientes** con Playwright usando el flujo de pruebas PSE/ePayco:
+
+1. Login en el front (`frontURL` del servidor en `src/config/servidores.ts`) con el usuario y `CONFIG.PASSWORD`. El reCAPTCHA está deshabilitado en el backend de pruebas, pero el front deja deshabilitado el botón "Ingresa ahora": se habilita quitándole el atributo `disabled`.
+2. **Recarga en línea** → valor (si está en el combo, $30.000/$80.000/$100.000/$150.000, se elige de la lista; si no, se usa "Otro Valor") → cuenta → botón **PSE** → Aceptar.
+3. Banco **BANKA** → PSE desarrollo → login del banco de pruebas (`123456` / `1`) → cuenta de ahorros `****3892` → **Pagar**.
+4. **Regresar al Comercio** (obligatorio: sin este paso la recarga se queda en "Pendiente") → se lee el detalle: CUS, estado, código de autorización y `TicketOfficeID`.
+
+En pruebas el banco aprueba de inmediato, pero en Vía Rápida la recarga queda **Pendiente** hasta que el job de conciliación la aprueba (medido: menos de 5 minutos). El reporte distingue la aprobación del banco del estado en Vía Rápida al volver al comercio.
+
+Los datos del banco de pruebas están en `config.ts` → `RECARGA_PSE`. Por ahora solo `vr3` tiene `frontURL`; para `vr1`/`vr2` hay que completarla en `src/config/servidores.ts`.
+
+### Uso
+
+```bash
+# Dentro de la creación masiva: recarga la cuenta de cada usuario creado
+npm run masivo -- --servidor vr3 --modo sin-vehiculo --recargar --valor 50000
+
+# Comando aparte, para usuarios ya creados (no requiere Oracle)
+npm run recargar -- --user 1049625159 --cuenta 24829 --valor 30000
+npm run recargar -- --desde reports/registros_vr3_<fecha>/usuarios.csv --paralelo 2
+npm run recargar -- --user 1049625159 --headed     # ver el navegador (depuración)
+```
+
+- Una recarga por cuenta. Si no se indica `--cuenta`, se usa la cuenta del usuario (en el runner, la de `TB_ACCOUNT`) o la primera del combo.
+- En el runner, una recarga fallida deja al usuario como **Parcial** (el usuario sí se creó). Sus datos aparecen en el HTML, en una sección del Markdown y en columnas de `usuarios.csv`.
+- `npm run recargar` escribe `reports/recargas_<servidor>_<fecha>/` (`resumen.md` + `recargas.csv`). Si un paso falla, guarda un screenshot en `reports/capturas/` e indica en qué paso se detuvo.
+
 ## Agregar vehículos a un usuario existente
 
 `scripts/agregar-vehiculo.ts` es un flujo **distinto** al de creación masiva: en vez de crear un usuario nuevo, le agrega uno o más vehículos a un usuario que **ya existe** (creado por `runner/`, o por cualquier otro medio). Portado desde [`RunnerEnrolamiento`](https://github.com/DevMolina/RunnerEnrolamiento) y adaptado a este repo (usa el `APIRequestContext` de Playwright en vez de axios, para reutilizar el `baseURL`/headers cascadeados por servidor — ver [Múltiples servidores](#múltiples-servidores-vía-rápida) — en vez de tener su propia URL fija).
@@ -292,7 +370,7 @@ Toda esta lógica vive separada del resto en `src/enrolamiento/` (`apiClient.ts`
 ```bash
 npm run agregar-vehiculo -- --user 1049625159              # 1 vehículo, contra el servidor por defecto (vr3)
 npm run agregar-vehiculo -- --user 1049625159 --count 3     # 3 vehículos en la misma corrida
-npm run agregar-vehiculo:vr1 -- --user 1049625159            # fija el servidor (igual que el resto de scripts)
+npx cross-env SERVIDOR=vr1 npm run agregar-vehiculo -- --user 1049625159   # fija el servidor
 ```
 
 Requiere el `.env.vrN` del servidor activo con credenciales Oracle (se usa para resolver la cuenta, validar unicidad de placa y traer EPCs — ver [Múltiples servidores](#múltiples-servidores-vía-rápida)).
@@ -328,9 +406,11 @@ Genera `reports/enrolamiento-vehiculos_<fecha>_<hora>.md` con el detalle de cada
 │   ├── verificar-placa.ts      # Diagnóstico manual: placa en TAG
 │   ├── verificar-contacto.ts   # Diagnóstico manual: identificador/email en CONTACTS
 │   ├── verificar-epcs.ts       # Diagnóstico manual: EPCs disponibles en Oracle
-│   └── agregar-vehiculo.ts     # CLI: agrega vehículos a un usuario ya creado (npm run agregar-vehiculo)
+│   ├── agregar-vehiculo.ts     # CLI: agrega vehículos a un usuario ya creado (npm run agregar-vehiculo)
+│   ├── masivo.ts               # Lanzador del runner masivo con flags (npm run masivo)
+│   └── recargar.ts             # CLI: recargas PSE a usuarios ya creados (npm run recargar)
 ├── reporters/
-│   └── resumen-reporter.ts     # Resumen agregado + tablas Markdown al finalizar
+│   └── resumen-reporter.ts     # Junta resultados de los workers y escribe los reportes
 ├── src/
 │   ├── config/
 │   │   └── servidores.ts       # Tabla única: URL/rango placa/.env por servidor (SERVIDOR)
@@ -349,8 +429,12 @@ Genera `reports/enrolamiento-vehiculos_<fecha>_<hora>.md` con el detalle de cada
 │   │   ├── mutaciones.ts       # Catálogo de casos negativos/positivos con su línea base HTTP
 │   │   └── epcCache.ts         # Caché en disco de EPCs (puente entre Oracle async y carga síncrona de specs)
 │   ├── enrolamiento/
-│   │   ├── apiClient.ts        # Login + POST vehicles-manager/add (flujo separado del de creación)
-│   │   └── agregarVehiculo.ts  # Orquestación: cuenta → login → placa/EPC → enrolar, por cada vehículo
+│   │   ├── apiClient.ts        # Login + POST vehicles-manager/add
+│   │   └── agregarVehiculo.ts  # Cuenta → login → placa/EPC → enrolar (runner modo enrolamiento y CLI)
+│   ├── reportes/               # Reportes de la corrida masiva: HTML, Markdown y CSV
+│   ├── recargas/
+│   │   ├── recargaPse.ts       # Recarga por el front: login → PSE → BANKA → detalle
+│   │   └── reporte.ts          # Reporte de npm run recargar + lectura de usuarios.csv
 │   └── generators/
 │       └── userGenerator.ts    # Generación de personas y vehículos
 ├── runner/

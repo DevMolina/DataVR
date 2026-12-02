@@ -25,9 +25,9 @@ function celda(valor: unknown): string {
 
 function escribirReporte(identifier: string, account: string, intentos: ResultadoIntentoEnrolamiento[]): string {
   const exitosos = intentos.filter((i) => i.ok).length;
-  const encabezados = ['#', 'Placa', 'EPC', 'Categoría', 'Cuenta', 'HTTP', 'Resultado'];
+  const encabezados = ['#', 'Placa', 'EPC', 'Categoría', 'Cuenta', 'HTTP', 'Resultado', 'Mensaje', 'Verificación TAG', 'Duración (ms)'];
   const filas = intentos.map((i) =>
-    `| ${[i.intento, i.plate, i.epc, i.category, i.account, i.http, i.ok ? '✅ OK' : '❌ Error'].map(celda).join(' | ')} |`
+    `| ${[i.intento, i.plate, i.epc, i.category, i.account, i.http, i.ok ? '✅ OK' : '❌ Error', i.mensaje, i.verificacionPlaca, i.duracionMs].map(celda).join(' | ')} |`
   );
 
   const fecha = new Date();
@@ -83,7 +83,8 @@ async function main() {
     process.exit(1);
   }
 
-  const { account, intentos } = await agregarVehiculos(user, count);
+  const { account, intentos, error } = await agregarVehiculos(user, count);
+  if (error) console.error(`Error: ${error}`);
 
   const exitosos = intentos.filter((i) => i.ok).length;
   console.log(`\nCompletado: ${exitosos}/${intentos.length} exitosos.`);

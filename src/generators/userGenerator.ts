@@ -218,27 +218,29 @@ export function generarPersonaJuridica(epc: string): RegistroUsuario {
 
 // ---- Función principal exportada ----
 
+// Un registro por usuario. El EPC del registro (usado solo en MODO
+// 'con-vehiculo') se asigna por índice; si hay menos EPCs que usuarios se
+// reutilizan en ciclo.
 export function generarRegistros(epcs: string[]): RegistroUsuario[] {
   const registros: RegistroUsuario[] = [];
+  const epcPara = (i: number) => (epcs.length > 0 ? epcs[i % epcs.length] : '');
 
-  const totalNatural = CONFIG.TOTAL_NATURAL;
-  const totalJuridico = CONFIG.TOTAL_JURIDICO;
-
-  for (let i = 0; i < totalNatural; i++) {
-    const epc = epcs.length > 0 ? epcs[i % epcs.length] : '';
-    for (let v = 0; v < faker.number.int({ min: CONFIG.MIN_VEHICULOS, max: CONFIG.MAX_VEHICULOS }); v++) {
-      registros.push(generarPersonaNatural(epc));
-    }
+  for (let i = 0; i < CONFIG.TOTAL_NATURAL; i++) {
+    registros.push(generarPersonaNatural(epcPara(i)));
   }
-
-  for (let i = 0; i < totalJuridico; i++) {
-    const epcIdx = totalNatural + i;
-    const epc = epcs.length > 0 ? epcs[epcIdx % epcs.length] : '';
-    for (let v = 0; v < faker.number.int({ min: CONFIG.MIN_VEHICULOS, max: CONFIG.MAX_VEHICULOS }); v++) {
-      registros.push(generarPersonaJuridica(epc));
-    }
+  for (let i = 0; i < CONFIG.TOTAL_JURIDICO; i++) {
+    registros.push(generarPersonaJuridica(epcPara(CONFIG.TOTAL_NATURAL + i)));
   }
 
   // Mezclar para que naturales y jurídicas no queden agrupadas
   return faker.helpers.shuffle(registros);
+}
+
+// Body del POST usersCl sin datos de vehículo (MODO 'sin-vehiculo' y
+// 'enrolamiento'): se omiten plate, category y epc.
+type CamposVehiculo = 'plate' | 'category' | 'epc';
+
+export function sinVehiculo<T extends Pick<RegistroUsuario, CamposVehiculo>>(registro: T): Omit<T, CamposVehiculo> {
+  const { plate: _p, category: _c, epc: _e, ...resto } = registro;
+  return resto;
 }
