@@ -473,7 +473,7 @@ Genera `reports/enrolamiento-vehiculos_<fecha>_<hora>.md` con el detalle de cada
 # Recargas PSE (ambiente de pruebas)
 
 - Servidor: Vía Rápida 2
-- Inicio: 3/12/2026, 5:57:33 p. m. · Duración: 1 min 2 s
+- Inicio: 3/12/2026, 6:06:18 p. m. · Duración: 1 min 2 s
 - Recargas: 1 · Aprobadas por el banco: 0 · Con error: 1
 - Valor aprobado por el banco: $0
 
@@ -481,4 +481,4 @@ Genera `reports/enrolamiento-vehiculos_<fecha>_<hora>.md` con el detalle de cada
 
 | Usuario | Cuenta | Valor | Banco | Aprobación banco | Transacción PSE | CUS | TicketOfficeID | Estado Vía Rápida | Código autorización | Duración | Detalle |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 6018601601 |  | 30000 | Error |  |  |  |  |  |  | 1 min 1 s | Falló en "abrir recargas (pop-ups / actualización de datos personales)": locator.click: Timeout 5000ms exceeded. (captura: C:\Users\yeison.molina\Documents\00 Testing\DataVR\reports\capturas\recarga_6018601601_1796338714890.png) |
+| 6018601601 |  | 30000 | Error |  |  |  |  |  |  | 1 min 0 s | Falló en "abrir recargas (pop-ups / actualización de datos personales)": No se pudo hacer clic en "Recarga en linea": el botón no está en la página (URL https://192.168.110.3:8443/viaRapida-plus/#/dashboard-app; botones visibles: Recarga en linea \| Programa tu recarga \| Previous \| Next \| PQRS \| Chat) (captura: C:\Users\yeison.molina\Documents\00 Testing\DataVR\reports\capturas\recarga_6018601601_1796339239187.png) |
