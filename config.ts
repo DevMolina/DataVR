@@ -61,6 +61,16 @@ export const CONFIG = {
   // Mostrar el navegador durante la recarga (depuración). Override: RECARGA_HEADED=true.
   RECARGA_HEADED: process.env.RECARGA_HEADED === 'true',
 
+  // --- Correo de los usuarios de prueba: buzones mail.tm (src/correo/mailTm.ts) ---
+  // Cada usuario creado recibe un buzón propio en mail.tm, legible por API, para
+  // capturar el código que PSE envía a un pagador nuevo. `dominio` es el que
+  // ofrece mail.tm (consultar https://api.mail.tm/domains); si cambia, el
+  // runner usa el vigente automáticamente. Override: CORREO_DOMINIO.
+  CORREO: {
+    dominio: process.env.CORREO_DOMINIO || 'euploading.com',
+    password: 'QaViaRapida#2026', // contraseña común de los buzones (no es la de Vía Rápida)
+  },
+
   // --- Enrolamiento automático: espera a que la cuenta aparezca en TB_ACCOUNT ---
   ENROLAMIENTO_REINTENTOS_CUENTA: 5,
   ENROLAMIENTO_ESPERA_CUENTA_MS: 2000,

@@ -1,7 +1,7 @@
 // Script de diagnóstico manual: verifica contra Oracle si un identificador o
 // un email ya existen en CONTACTS.
 // Uso:  npx ts-node scripts/verificar-contacto.ts --id 1234567890
-//       npx ts-node scripts/verificar-contacto.ts --email nombre@yopmail.com
+//       npx ts-node scripts/verificar-contacto.ts --email nombre123456@euploading.com
 // Requiere .env con ORACLE_USER, ORACLE_PASSWORD, ORACLE_CONNECT_STRING.
 
 import { identificadorExiste, emailExiste, cerrarPoolOracle } from '../src/db/oracle';

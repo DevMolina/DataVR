@@ -1,3 +1,4 @@
+import { normalizarParteLocal } from '../correo/mailTm';
 import { faker } from '@faker-js/faker';
 import RandExp from 'randexp';
 import { calcularDvDian } from '../utils/dian';
@@ -118,19 +119,20 @@ export function generarIdentificadorJuridico(): string {
   return `${nit}${dv}`;
 }
 
+// Correos en el dominio de mail.tm (CONFIG.CORREO.dominio): parte local solo
+// con minúsculas y números porque mail.tm elimina los puntos. El buzón se crea
+// en tiempo de ejecución con prepararBuzon() (src/correo/mailTm.ts).
+function emailMailTm(base: string): string {
+  const local = normalizarParteLocal(base).slice(0, 20) || 'usuario';
+  return `${local}${faker.string.numeric(6)}@${CONFIG.CORREO.dominio}`;
+}
+
 export function generarEmailNatural(firstName: string, lastName: string): string {
-  return faker.internet.email({
-    firstName: firstName.toLowerCase(),
-    lastName: lastName.toLowerCase(),
-    provider: 'yopmail.com',
-  });
+  return emailMailTm(`${firstName}${lastName}`);
 }
 
 export function generarEmailJuridico(razonSocial: string): string {
-  return faker.internet.email({
-    firstName: razonSocial.toLowerCase().replace(/\s+/g, '.').substring(0, 20),
-    provider: 'yopmail.com',
-  });
+  return emailMailTm(razonSocial);
 }
 
 function generarTelefono(): string {

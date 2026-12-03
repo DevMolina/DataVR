@@ -17,6 +17,7 @@ import { validarFormatoRegistro, asegurarPlacaUnica, asegurarContactoUnico, desc
 import { leerEpcsCacheados } from '../src/testing/epcCache';
 import { enrolarVehiculosUsuario, reservarPlacas, esperarCuenta, PlacaReservada } from '../src/enrolamiento/agregarVehiculo';
 import { recargarPse } from '../src/recargas/recargaPse';
+import { prepararBuzon } from '../src/correo/mailTm';
 import { FilaUsuario, ETIQUETA_ESTADO } from '../src/reportes/tipos';
 import { CONFIG } from '../config';
 
@@ -81,7 +82,7 @@ for (const [index, plan] of planes.entries()) {
     // Cada vehículo enrolado agrega login/consultas: se amplía el timeout.
     test.setTimeout(30_000 + plan.vehiculos * 20_000 +
       (MODO === 'enrolamiento' ? CONFIG.ENROLAMIENTO_REINTENTOS_CUENTA * CONFIG.ENROLAMIENTO_ESPERA_CUENTA_MS : 0) +
-      (CONFIG.RECARGAR ? 240_000 : 0));
+      (CONFIG.RECARGAR ? 360_000 : 0)); // incluye la espera del correo de PSE (mail.tm)
 
     const attach: AttachFn = (name, opts) => testInfo.attach(name, opts);
     const inicio = Date.now();
@@ -121,6 +122,19 @@ for (const [index, plan] of planes.entries()) {
       fila.verificacionBD = 'Error al consultar CONTACTS';
       const verificacion = await asegurarContactoUnico(registro, attach);
       fila.verificacionBD = describirVerificacion(verificacion, registro);
+
+      // Buzón mail.tm del usuario (para leer el código de PSE en la recarga).
+      // Si mail.tm falla el alta sigue: solo la recarga de un pagador nuevo lo necesita.
+      try {
+        const direccion = await prepararBuzon(registro.email);
+        if (direccion !== registro.email) {
+          console.warn(`↻ Dominio de mail.tm cambió: ${registro.email} → ${direccion} (actualiza CONFIG.CORREO.dominio)`);
+          registro.email = direccion;
+          registro.validEmail = direccion;
+        }
+      } catch (e) {
+        console.warn(`⚠ No se creó el buzón ${registro.email} en mail.tm: ${(e as Error).message}`);
+      }
       fila.documento = registro.identifier;
       fila.email = registro.email;
 

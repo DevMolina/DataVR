@@ -104,7 +104,7 @@ Este valor en `config.ts` **cascada automáticamente desde el servidor activo** 
 Antes de cada creación se valida, contra la base de datos, que los datos generados no colisionen con registros ya existentes:
 
 - **Placa**: se consulta la tabla `TAG` (campo `VEHICLELICENCEPLATENUMBER`); si la placa generada ya existe, se descarta y se genera una nueva (respetando formato y rango de letra configurados) hasta encontrar una libre. Verificación manual: `npm run verificar-placa -- ABC123`.
-- **Identificador y email**: se consulta la tabla `CONTACTS` (campos `USER_ID` y `EMAIL`); si el número de identificación / NIT+DV o el correo generados ya existen, se regenera solo el campo afectado (identificador o email, no todo el registro) hasta obtener valores libres. Verificación manual: `npm run verificar-contacto -- --id 1234567890` o `npm run verificar-contacto -- --email nombre@yopmail.com`.
+- **Identificador y email**: se consulta la tabla `CONTACTS` (campos `USER_ID` y `EMAIL`); si el número de identificación / NIT+DV o el correo generados ya existen, se regenera solo el campo afectado (identificador o email, no todo el registro) hasta obtener valores libres. Verificación manual: `npm run verificar-contacto -- --id 1234567890` o `npm run verificar-contacto -- --email nombre123456@euploading.com`.
 
 Oracle también es la fuente de los EPCs disponibles (ver `### 3`), aunque esa consulta no es de unicidad sino de disponibilidad.
 
@@ -330,24 +330,38 @@ Para agregar un caso nuevo: añadir una entrada a `CASOS_NEGATIVOS` (o `CASOS_PO
 No hay API directa para recargar: `src/recargas/recargaPse.ts` automatiza el **portal de clientes** con Playwright usando el flujo de pruebas PSE/ePayco:
 
 1. Login en el front (`frontURL` del servidor en `src/config/servidores.ts`) con el usuario y `CONFIG.PASSWORD`. El reCAPTCHA está deshabilitado en el backend de pruebas, pero el front deja deshabilitado el botón "Ingresa ahora": se habilita quitándole el atributo `disabled`.
-2. **Recarga en línea** → valor (si está en el combo, $30.000/$80.000/$100.000/$150.000, se elige de la lista; si no, se usa "Otro Valor") → cuenta → botón **PSE** → Aceptar.
-3. Banco **BANKA** → PSE desarrollo → login del banco de pruebas (`123456` / `1`) → cuenta de ahorros `****3892` → **Pagar**.
-4. **Regresar al Comercio** (obligatorio: sin este paso la recarga se queda en "Pendiente") → se lee el detalle: CUS, estado, código de autorización y `TicketOfficeID`.
+2. Cierre de los pop-ups que salen tras el login (política de datos personales y publicidad SOAT).
+3. **Recarga en línea**. Si el usuario es nuevo (sin dirección ni municipio), el front abre primero el formulario **Actualización de datos personales**: se llena con Colombia, un departamento y un municipio al azar y una dirección DIAN (ej. `CL 10 20 30`), se envía (`PUT settings-users/api/v1/usersCl/{id}`) y se recarga el dashboard. El formulario se alimenta de `ubication-manager/api/v1/countries`, `Departments/list`, `municipalities`, `settings-users/api/v1/nomenclatureDian` y `fiscalRespons`. Ojo: `locationId` es el `code` interno de `/municipalities` (79 = MEDELLÍN), **no** el código DANE.
+4. Valor (si está en el combo, $30.000/$80.000/$100.000/$150.000, se elige de la lista; si no, se usa "Otro Valor") → cuenta → botón **PSE** → Aceptar.
+5. Banco **BANKA** → `POST :8081/transaction/getTransactionPayment`. **La cuenta debe tener al menos un vehículo/TAG**: si no, el backend responde 500 sin mensaje (verificado en vr3).
+6. **Pagador nuevo en PSE** (`registro.desarrollo.pse.com.co/PSENF`): se aceptan tratamiento de datos y términos, y PSE envía un **código de 4 dígitos al correo del usuario** (asunto "Código de verificación PSE"). El código se lee automáticamente del buzón **mail.tm** del usuario (ver [Correos de prueba](#correos-de-prueba-mailtm)) y se pulsa **Pagar con PSE**. Si el correo no es de mail.tm, hay que correr con `--headed` y escribir el código a mano (espera máx. 5 min).
+7. PSE desarrollo → login del banco de pruebas (`123456` / `1`) → cuenta de ahorros `****3892` → **Pagar**.
+8. **Regresar al Comercio** (obligatorio: sin este paso la recarga se queda en "Pendiente") → se lee el detalle: CUS, estado, código de autorización y `TicketOfficeID`.
 
 En pruebas el banco aprueba de inmediato, pero en Vía Rápida la recarga queda **Pendiente** hasta que el job de conciliación la aprueba (medido: menos de 5 minutos). El reporte distingue la aprobación del banco del estado en Vía Rápida al volver al comercio.
 
 Los datos del banco de pruebas están en `config.ts` → `RECARGA_PSE`. Por ahora solo `vr3` tiene `frontURL`; para `vr1`/`vr2` hay que completarla en `src/config/servidores.ts`.
 
+### Correos de prueba (mail.tm)
+
+Los usuarios de prueba se crean con correo de **[mail.tm](https://docs.mail.tm)** para poder leer por API los correos que reciben (código de PSE, bienvenida, actualización de datos), sin CAPTCHA (yopmail lo exige para leer el buzón de forma automática). Es gratis y no requiere registro ni API key. Código: `src/correo/mailTm.ts`.
+
+- El generador crea direcciones `nombreapellido123456@<dominio>` (solo minúsculas y números: mail.tm elimina los puntos). El dominio es `CONFIG.CORREO.dominio` (hoy `euploading.com`; ver `https://api.mail.tm/domains`). Si mail.tm lo cambia, el runner usa el vigente y lo avisa en consola.
+- El runner crea el buzón de cada usuario (`POST /accounts`) justo antes del alta. Todos comparten la contraseña `CONFIG.CORREO.password`, así que basta la dirección para leerlo después. Si mail.tm falla, el alta sigue (solo la recarga de un pagador nuevo necesita el buzón).
+- Límite de mail.tm: **10 peticiones por minuto por IP**. El cliente reutiliza tokens, sondea cada 8 s y espera ante un HTTP 429; en corridas grandes la creación de buzones puede ir más lenta.
+- Para ver el buzón a mano: abrir https://mail.tm, "Login" con la dirección y `CONFIG.CORREO.password`.
+
 ### Uso
 
 ```bash
 # Dentro de la creación masiva: recarga la cuenta de cada usuario creado
-npm run masivo -- --servidor vr3 --modo sin-vehiculo --recargar --valor 50000
+# (con vehículo: una cuenta sin vehículo no se puede recargar)
+npm run masivo -- --servidor vr3 --modo enrolamiento --naturales 3 --vehiculos 1 --recargar --valor 50000
 
 # Comando aparte, para usuarios ya creados (no requiere Oracle)
 npm run recargar -- --user 1049625159 --cuenta 24829 --valor 30000
 npm run recargar -- --desde reports/registros_vr3_<fecha>/usuarios.csv --paralelo 2
-npm run recargar -- --user 1049625159 --headed     # ver el navegador (depuración)
+npm run recargar -- --user 1049625159 --headed     # ver el navegador / escribir a mano el código de PSE
 ```
 
 - Una recarga por cuenta. Si no se indica `--cuenta`, se usa la cuenta del usuario (en el runner, la de `TB_ACCOUNT`) o la primera del combo.
@@ -388,7 +402,7 @@ Genera `reports/enrolamiento-vehiculos_<fecha>_<hora>.md` con el detalle de cada
 | `identifier` | 10 dígitos, no inicia en 0        | 9 dígitos + dígito verificación DIAN |
 | `firstName`  | Nombre de pila                    | Razón social de la empresa           |
 | `lastName`   | Apellido                          | *(vacío)*                            |
-| `email`      | nombre.apellido@yopmail.com       | razonsocial@yopmail.com              |
+| `email`      | nombreapellido123456@euploading.com (mail.tm) | razonsocial123456@euploading.com (mail.tm) |
 | `phone`      | Móvil colombiano (inicia en 3)    | Móvil colombiano (inicia en 3)       |
 | `department` | Código DIAN (ej. `05`)            | Código DIAN (ej. `05`)               |
 | `locationId` | Código DANE municipio (ej. `05001`) | Código DANE municipio              |
@@ -453,17 +467,3 @@ Genera `reports/enrolamiento-vehiculos_<fecha>_<hora>.md` con el detalle de cada
     └── casos-positivos/
         └── campos-limite.spec.ts      # Valores límite/equivalencia que deben aceptarse
 ```
-
-
-# Data EPC pruebas VR3 libres
-
-3354549480831367837770143
-3331190790306738302843959
-3327279568783391878519108
-3294057202590947985158328
-3262473178108013267736026
-3259136517773926030299228
-3244204380571983863840666
-3223943129087814141397552
-3216995866934654722698485
-3196937923747407482175946

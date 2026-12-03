@@ -24,6 +24,7 @@ import * as path from 'path';
 import type { Browser, Page } from '@playwright/test';
 import { servidorActivo } from '../config/servidores';
 import { CONFIG } from '../../config';
+import { esDireccionMailTm, esperarMensaje, extraerCodigo } from '../correo/mailTm';
 
 export interface DatosRecarga {
   identifier: string;
@@ -31,6 +32,10 @@ export interface DatosRecarga {
   valor: number;
   // Cuenta a recargar. Si se omite se usa la primera cuenta del combo.
   cuenta?: string;
+  // Pagador nuevo en PSE: PSE envía un código al correo del usuario. Con
+  // otpManual (navegador visible) la automatización acepta los términos y
+  // espera a que la persona escriba el código y pulse "Pagar con PSE".
+  otpManual?: boolean;
 }
 
 export interface ResultadoRecarga {
@@ -204,7 +209,81 @@ async function elegirValorYCuenta(page: Page, valor: number, cuenta?: string): P
   return elegida;
 }
 
-async function pagarEnBanco(page: Page, emailCliente: string, telefonoCliente: string) {
+const ESPERA_OTP_MANUAL = 5 * 60_000;
+const ESPERA_CORREO_PSE = 120_000;
+
+// Registro de pagador nuevo en PSE (registro.desarrollo.pse.com.co/PSENF):
+// aceptar tratamiento de datos + términos → código de verificación por correo.
+// El código se lee automáticamente si el correo es un buzón de mail.tm (los
+// usuarios que crea el runner); si no, se ingresa a mano con otpManual.
+async function registroPagadorPse(page: Page, emailCliente: string, otpManual: boolean): Promise<string> {
+  let desde = new Date();
+  const consentimiento = page.locator('#dataConsent');
+  if (await consentimiento.isVisible().catch(() => false)) {
+    // Checkboxes con estilo propio (el input real está oculto): clic por JS.
+    for (const id of ['#dataConsent', '#termsConditions']) {
+      await page.locator(id).evaluate((el) => { const c = el as HTMLInputElement; if (!c.checked) c.click(); });
+    }
+    desde = new Date();
+    await page.locator('#btnContinuar').click();
+  }
+  await page.locator('#pincodeRE').waitFor({ timeout: TIMEOUT_PASO });
+
+  if (esDireccionMailTm(emailCliente)) {
+    const correo = await esperarMensaje(emailCliente, {
+      desde,
+      timeoutMs: ESPERA_CORREO_PSE,
+      // Asunto real: "Código de verificación PSE 🔐" (remitente psedesarrollo@achcolombia.com.co).
+      filtro: (m) => /verificaci[óo]n\s+PSE/i.test(m.asunto) && extraerCodigo(m.texto) !== null,
+    });
+    const codigo = extraerCodigo(correo.texto)!;
+    await page.locator('#pincodeRE').fill(codigo);
+    const pagar = page.locator('#btnpay');
+    await expectHabilitado(pagar);
+    await pagar.click();
+    try {
+      await page.waitForURL(/pse\.com\.co\/banka/i, { timeout: TIMEOUT_PASO });
+    } catch {
+      const texto = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+      throw new Error(`PSE no aceptó el código ${codigo} leído de ${emailCliente} (asunto "${correo.asunto}"). Página: ${texto}`);
+    }
+    return `código PSE ${codigo} leído de mail.tm`;
+  }
+
+  if (!otpManual) {
+    throw new Error(`PSE pide el código de verificación enviado a ${emailCliente} (pagador nuevo en PSE) y ese correo no es ` +
+      'un buzón de mail.tm. Ejecuta con --headed para ingresarlo a mano');
+  }
+  console.log(`[RECARGA] PSE envió un código a ${emailCliente}: escríbelo en el navegador y pulsa "Pagar con PSE" (espera máx. ${ESPERA_OTP_MANUAL / 60_000} min)`);
+  try {
+    await page.waitForURL(/pse\.com\.co\/banka/i, { timeout: ESPERA_OTP_MANUAL });
+  } catch {
+    throw new Error(`No se ingresó el código de PSE enviado a ${emailCliente} en ${ESPERA_OTP_MANUAL / 60_000} min`);
+  }
+  return 'código PSE ingresado a mano';
+}
+
+async function expectHabilitado(boton: ReturnType<Page['locator']>): Promise<void> {
+  const fin = Date.now() + 10_000;
+  while (Date.now() < fin && (await boton.isDisabled().catch(() => true))) await boton.page().waitForTimeout(300);
+}
+
+// Espera a que PSE lleve al banco de pruebas, pasando por el registro de
+// pagador nuevo si aparece (el pagador conocido pasa por PSENF sin detenerse).
+async function irAlBancoDePruebas(page: Page, emailCliente: string, otpManual: boolean): Promise<string> {
+  const fin = Date.now() + TIMEOUT_PASO;
+  while (Date.now() < fin) {
+    if (/pse\.com\.co\/banka/i.test(page.url())) return '';
+    if (await page.locator('#dataConsent, #pincodeRE').first().isVisible().catch(() => false)) {
+      return registroPagadorPse(page, emailCliente, otpManual);
+    }
+    await page.waitForTimeout(500);
+  }
+  const texto = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+  throw new Error(`PSE no llevó al banco de pruebas (${page.url()}). Página: ${texto}`);
+}
+
+async function pagarEnBanco(page: Page, emailCliente: string, telefonoCliente: string, otpManual: boolean) {
   const pse = CONFIG.RECARGA_PSE;
   await page.locator('button[title="Recarga PSE"]').click();
   await page.getByRole('button', { name: 'Aceptar' }).click();
@@ -217,18 +296,14 @@ async function pagarEnBanco(page: Page, emailCliente: string, telefonoCliente: s
   ]);
   if (!transaccion.ok()) {
     const cuerpo = (await transaccion.text().catch(() => '')).slice(0, 200);
-    throw new Error(`El backend no creó la transacción PSE (POST getTransactionPayment HTTP ${transaccion.status()}): ${cuerpo}`);
+    // Visto en vr3: responde 500 sin mensaje cuando la cuenta no tiene vehículos/TAG.
+    throw new Error(`El backend no creó la transacción PSE (POST getTransactionPayment HTTP ${transaccion.status()}; ` +
+      `causa conocida: la cuenta no tiene vehículos/TAG): ${cuerpo}`);
   }
 
-  // PSE desarrollo (registro.desarrollo.pse.com.co/PSENF) redirige al banco de
-  // pruebas. Si el pagador es nuevo para PSE, antes pide validar el correo con
-  // un código: ese paso aún no está automatizado.
-  try {
-    await page.waitForURL(/pse\.com\.co\/banka/i, { timeout: TIMEOUT_PASO });
-  } catch {
-    const texto = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
-    throw new Error(`PSE no llevó al banco de pruebas (${page.url()}). ${/c[óo]digo/i.test(texto) ? 'PSE pide un código de verificación por correo (paso no automatizado). ' : ''}Página: ${texto}`);
-  }
+  // PSE desarrollo (registro.desarrollo.pse.com.co/PSENF) redirige al banco
+  // de pruebas; si el pagador es nuevo, antes pide términos + código por correo.
+  const verificacionPse = await irAlBancoDePruebas(page, emailCliente, otpManual);
   await page.waitForLoadState('networkidle');
   const transaccionPse = new URL(page.url()).searchParams.get('transactionid') ?? '';
   await page.locator('#id_type').selectOption(pse.bancoTipoDocumento);
@@ -250,7 +325,7 @@ async function pagarEnBanco(page: Page, emailCliente: string, telefonoCliente: s
   const aprobacionBanco = texto.match(/N[úu]mero de Aprobaci[óo]n\s*(\d+)/i)?.[1] ?? '';
   const resumenBanco = texto.replace(/\s+/g, ' ').match(/Resultado de su transacci[óo]n.*?(?=Regresar al Comercio|$)/i)?.[0] ?? '';
   await regresar.click();
-  return { transaccionPse, aprobacionBanco, resumenBanco };
+  return { transaccionPse, aprobacionBanco, resumenBanco, verificacionPse };
 }
 
 async function campoDetalle(page: Page, etiqueta: string): Promise<string> {
@@ -311,7 +386,7 @@ export async function recargarPse(
     resultado.cuenta = await elegirValorYCuenta(page, datos.valor, datos.cuenta);
 
     paso = 'pago PSE en banco de pruebas';
-    const banco = await pagarEnBanco(page, email, telefono);
+    const banco = await pagarEnBanco(page, email, telefono, datos.otpManual ?? false);
     resultado.transaccionPse = banco.transaccionPse;
     resultado.aprobacionBanco = banco.aprobacionBanco;
 
@@ -319,7 +394,8 @@ export async function recargarPse(
     Object.assign(resultado, await leerDetalle(page));
 
     resultado.ok = Boolean(banco.aprobacionBanco);
-    const prefijo = resultado.actualizoDatos ? 'Datos personales actualizados; ' : '';
+    const prefijo = (resultado.actualizoDatos ? 'Datos personales actualizados; ' : '') +
+      (banco.verificacionPse ? `pagador nuevo en PSE (${banco.verificacionPse}); ` : '');
     resultado.mensaje = prefijo + (resultado.ok
       ? `Pago aprobado por el banco (aprobación ${banco.aprobacionBanco}); en Vía Rápida: ${resultado.estadoViaRapida || 'sin estado'}`
       : `El banco no aprobó el pago: ${banco.resumenBanco || 'sin detalle'}`);

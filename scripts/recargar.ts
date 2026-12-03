@@ -5,6 +5,7 @@
 //   npm run recargar -- --user 1049625159 [--cuenta 24829] [--valor 30000]
 //   npm run recargar -- --desde reports/registros_vr3_<fecha>/usuarios.csv [--valor 50000] [--paralelo 2]
 //   Opciones: --servidor vr3, --password <clave> (por defecto CONFIG.PASSWORD), --headed
+//   (--headed además permite escribir a mano el código que PSE envía al correo de un pagador nuevo)
 //
 // No requiere Oracle: la cuenta se elige en el combo del front (la indicada o la primera).
 import * as path from 'path';
@@ -54,13 +55,14 @@ async function main() {
   const raizReportes = path.resolve(__dirname, '..', 'reports');
   console.log(`[RECARGAS] ${objetivos.length} recarga(s) de $${valor.toLocaleString('es-CO')} contra ${srv.nombre} (paralelo ${paralelo})`);
 
-  const browser = await chromium.launch({ channel: 'msedge', headless: !(args.headed === 'true' || CONFIG.RECARGA_HEADED) });
+  const headed = args.headed === 'true' || CONFIG.RECARGA_HEADED;
+  const browser = await chromium.launch({ channel: 'msedge', headless: !headed });
   const resultados: Awaited<ReturnType<typeof recargarPse>>[] = [];
   try {
     const cola = [...objetivos];
     await Promise.all(Array.from({ length: paralelo }, async () => {
       for (let o = cola.shift(); o; o = cola.shift()) {
-        const r = await recargarPse(browser, { identifier: o.identifier, password, valor, cuenta: o.cuenta }, path.join(raizReportes, 'capturas'));
+        const r = await recargarPse(browser, { identifier: o.identifier, password, valor, cuenta: o.cuenta, otpManual: headed }, path.join(raizReportes, 'capturas'));
         resultados.push(r);
         console.log(`${r.ok ? '✓' : '✗'} ${r.identifier} | cuenta ${r.cuenta || '—'} | ${r.mensaje}`);
       }
