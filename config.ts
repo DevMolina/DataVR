@@ -77,7 +77,7 @@ export const CONFIG = {
   // Para forzar un solo formato, dejar un único elemento, ej. [/^[A-Z][0-9]{5}$/].
   FORMATOS_PLACA: [
     /^[A-Z]{3}[0-9]{3}$/,
-    /^[A-Z][0-9]{7}$/,
+    // /^[A-Z][0-9]{7}$/,
   ] as FormatoPlaca[],
 
   // --- Campos fijos del API ---

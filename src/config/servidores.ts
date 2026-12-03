@@ -39,7 +39,7 @@ export const SERVIDORES: Record<ServidorId, ServidorConfig> = {
     baseURL: 'https://192.168.110.3:8760',
     envFile: '.env.vr2',
     rangoLetraInicialPlaca: { desde: 'G', hasta: 'L' },
-    frontURL: null,
+    frontURL: 'https://192.168.110.3:8443/viaRapida-plus/#/',
   },
   vr3: {
     id: 'vr3',
