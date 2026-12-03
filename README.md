@@ -468,3 +468,17 @@ Genera `reports/enrolamiento-vehiculos_<fecha>_<hora>.md` con el detalle de cada
     └── casos-positivos/
         └── campos-limite.spec.ts      # Valores límite/equivalencia que deben aceptarse
 ```
+
+
+# Recargas PSE (ambiente de pruebas)
+
+- Servidor: Vía Rápida 2
+- Inicio: 3/12/2026, 5:57:33 p. m. · Duración: 1 min 2 s
+- Recargas: 1 · Aprobadas por el banco: 0 · Con error: 1
+- Valor aprobado por el banco: $0
+
+> En pruebas la recarga queda "Pendiente" en Vía Rápida hasta que el job de conciliación la aprueba; el saldo se refleja después.
+
+| Usuario | Cuenta | Valor | Banco | Aprobación banco | Transacción PSE | CUS | TicketOfficeID | Estado Vía Rápida | Código autorización | Duración | Detalle |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 6018601601 |  | 30000 | Error |  |  |  |  |  |  | 1 min 1 s | Falló en "abrir recargas (pop-ups / actualización de datos personales)": locator.click: Timeout 5000ms exceeded. (captura: C:\Users\yeison.molina\Documents\00 Testing\DataVR\reports\capturas\recarga_6018601601_1796338714890.png) |
