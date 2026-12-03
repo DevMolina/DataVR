@@ -21,7 +21,7 @@
 // Lo usan runner/crear-usuarios.spec.ts (flag RECARGAR) y scripts/recargar.ts.
 import * as fs from 'fs';
 import * as path from 'path';
-import type { Browser, Page } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 import { servidorActivo } from '../config/servidores';
 import { CONFIG } from '../../config';
 import { esDireccionMailTm, esperarMensaje, extraerCodigo } from '../correo/mailTm';
@@ -142,6 +142,30 @@ async function actualizarDatosPersonales(page: Page): Promise<void> {
 }
 
 // `alActualizar` se invoca si hubo que llenar el formulario de actualización de datos.
+// Explica por qué no se puede hacer clic en un botón (para el reporte, que
+// solo muestra la primera línea del error de Playwright): si no existe, si
+// está oculto o qué elemento lo tapa (pop-up no reconocido, capa de modal...).
+async function diagnosticarBoton(page: Page, boton: Locator): Promise<string> {
+  const total = await boton.count().catch(() => 0);
+  if (total === 0) {
+    const textos = await page.locator('button, a').evaluateAll((els) =>
+      els.map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()).filter((t) => t && t.length < 40).slice(0, 15)
+    ).catch(() => [] as string[]);
+    return `el botón no está en la página (URL ${page.url()}; botones visibles: ${textos.join(' | ') || 'ninguno'})`;
+  }
+  if (!(await boton.isVisible().catch(() => false))) return `el botón existe pero está oculto (URL ${page.url()})`;
+  const tapa = await boton.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const arriba = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!arriba || el === arriba || el.contains(arriba)) return null;
+    const desc = (e: Element) => `<${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}${typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\s+/).join('.') : ''}>`;
+    const modal = arriba.closest('[role="dialog"], .modal, .swal2-container, .cdk-overlay-container');
+    const texto = (modal ?? arriba).textContent?.replace(/\s+/g, ' ').trim().slice(0, 120);
+    return `${desc(arriba)}${modal && modal !== arriba ? ' dentro de ' + desc(modal) : ''}${texto ? ` con texto "${texto}"` : ''}`;
+  }).catch(() => null);
+  return tapa ? `lo tapa ${tapa} (pop-up o capa no reconocida)` : 'el botón está visible y libre pero no respondió al clic';
+}
+
 async function abrirRecargas(page: Page, alActualizar: () => void): Promise<void> {
   await cerrarPopups(page);
   const formulario = page.getByRole('button', { name: 'Actualizar datos' });
@@ -150,7 +174,7 @@ async function abrirRecargas(page: Page, alActualizar: () => void): Promise<void
     const boton = page.getByRole('button', { name: /Recarga\s*en l[ií]nea/ }).first();
     for (let i = 0; ; i++) {
       try { await boton.click({ timeout: 5_000 }); break; } catch (e) {
-        if (i >= 5) throw e;
+        if (i >= 5) throw new Error(`No se pudo hacer clic en "Recarga en linea": ${await diagnosticarBoton(page, boton)}`);
         await cerrarPopups(page, 2_000);
       }
     }
