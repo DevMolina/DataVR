@@ -171,7 +171,9 @@ async function abrirRecargas(page: Page, alActualizar: () => void): Promise<void
   const formulario = page.getByRole('button', { name: 'Actualizar datos' });
   for (let intento = 0; intento < 2; intento++) {
     // Un pop-up tardío puede tapar el botón: se reintenta cerrando pop-ups.
-    const boton = page.getByRole('button', { name: /Recarga\s*en l[ií]nea/ }).first();
+    // En vr3 es un <button>; en vr2 un <a> (sin href, sin rol accesible): se
+    // busca por texto entre ambos y se toma el visible.
+    const boton = page.locator('button, a').filter({ hasText: /Recarga\s*en\s*l[ií]nea/i, visible: true }).first();
     for (let i = 0; ; i++) {
       try { await boton.click({ timeout: 5_000 }); break; } catch (e) {
         if (i >= 5) throw new Error(`No se pudo hacer clic en "Recarga en linea": ${await diagnosticarBoton(page, boton)}`);
