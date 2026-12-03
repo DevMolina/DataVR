@@ -28,6 +28,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   // SERVIDOR debe fijarse antes de cargar config/servidores.
   if (args.servidor) process.env.SERVIDOR = args.servidor;
+  if (args.correo) process.env.CORREO_PROVEEDOR = args.correo;
   const { CONFIG } = await import('../config');
   const { servidorActivo } = await import('../src/config/servidores');
   const { recargarPse } = await import('../src/recargas/recargaPse');

@@ -350,6 +350,7 @@ Los usuarios de prueba se crean con correo de **[mail.tm](https://docs.mail.tm)*
 - El runner crea el buzón de cada usuario (`POST /accounts`) justo antes del alta. Todos comparten la contraseña `CONFIG.CORREO.password`, así que basta la dirección para leerlo después. Si mail.tm falla, el alta sigue (solo la recarga de un pagador nuevo necesita el buzón).
 - Límite de mail.tm: **10 peticiones por minuto por IP**. El cliente reutiliza tokens, sondea cada 8 s y espera ante un HTTP 429; en corridas grandes la creación de buzones puede ir más lenta.
 - Para ver el buzón a mano: abrir https://mail.tm, "Login" con la dirección y `CONFIG.CORREO.password`.
+- **Equipo sin salida a mail.tm** (red corporativa): usar `--correo yopmail` (o `CORREO_PROVEEDOR=yopmail`). Los correos quedan `@yopmail.com`, no se crean buzones por API y el código de PSE se escribe a mano: crear con `npm run masivo -- ... --correo yopmail` (sin `--recargar`) y recargar cada usuario con `npm run recargar -- --user <cédula> --correo yopmail --headed`, leyendo el código en yopmail.com.
 
 ### Uso
 

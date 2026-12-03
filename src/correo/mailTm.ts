@@ -10,7 +10,7 @@
 //   direcciones se generan solo con letras minúsculas y números.
 // - Todos los buzones comparten la contraseña CONFIG.CORREO.password, así que
 //   con la dirección basta para leerlos después (no se guarda estado).
-// - Límite de mail.tm: ~8 peticiones/segundo por IP.
+// - Límite de mail.tm: 10 peticiones/minuto por IP.
 import { CONFIG } from '../../config';
 
 const API = 'https://api.mail.tm';
@@ -27,8 +27,10 @@ const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function llamar<T>(ruta: string, opciones: RequestInit = {}, token?: string): Promise<{ status: number; body: T }> {
   for (let intento = 0; ; intento++) {
+    // Tope de 15 s: si la red bloquea mail.tm se falla rápido en vez de colgar.
     const r = await fetch(API + ruta, {
       ...opciones,
+      signal: AbortSignal.timeout(15_000),
       headers: {
         'Content-Type': 'application/json',
         // ld+json: las colecciones vienen en `hydra:member` (con application/json
@@ -55,6 +57,7 @@ export function normalizarParteLocal(texto: string): string {
 }
 
 export function esDireccionMailTm(email: string): boolean {
+  if (CONFIG.CORREO.proveedor !== 'mailtm') return false;
   const dominio = email.split('@')[1]?.toLowerCase();
   return !!dominio && (dominio === CONFIG.CORREO.dominio.toLowerCase() || dominiosVigentes?.includes(dominio) === true);
 }

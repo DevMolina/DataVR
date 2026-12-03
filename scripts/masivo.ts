@@ -20,6 +20,7 @@ const MAPA: Record<string, string> = {
   juridicos: 'TOTAL_JURIDICO',
   vehiculos: 'VEHICULOS_POR_USUARIO',
   valor: 'RECARGA_VALOR',
+  correo: 'CORREO_PROVEEDOR',
 };
 
 function ayuda(): never {
@@ -33,6 +34,8 @@ function ayuda(): never {
   --vehiculos  vehículos a enrolar a cada usuario (modo enrolamiento)
   --recargar   recarga saldo (PSE por el front) a cada usuario creado
   --valor      valor de la recarga en pesos (por defecto 30000)
+  --correo     mailtm | yopmail (por defecto mailtm). yopmail: si el equipo
+               no tiene salida a mail.tm; el código de PSE se escribe a mano
   --workers    peticiones simultáneas (por defecto el de playwright.runner.config.ts)
 
 Valores por defecto: config.ts`);

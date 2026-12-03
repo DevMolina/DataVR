@@ -125,7 +125,7 @@ for (const [index, plan] of planes.entries()) {
 
       // Buzón mail.tm del usuario (para leer el código de PSE en la recarga).
       // Si mail.tm falla el alta sigue: solo la recarga de un pagador nuevo lo necesita.
-      try {
+      if (CONFIG.CORREO.proveedor === 'mailtm') try {
         const direccion = await prepararBuzon(registro.email);
         if (direccion !== registro.email) {
           console.warn(`↻ Dominio de mail.tm cambió: ${registro.email} → ${direccion} (actualiza CONFIG.CORREO.dominio)`);

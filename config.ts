@@ -10,6 +10,12 @@ import { servidorActivo } from './src/config/servidores';
 export const MODOS_CREACION = ['con-vehiculo', 'sin-vehiculo', 'enrolamiento'] as const;
 export type ModoCreacion = (typeof MODOS_CREACION)[number];
 
+export const PROVEEDORES_CORREO = ['mailtm', 'yopmail'] as const;
+const PROVEEDOR_CORREO = (process.env.CORREO_PROVEEDOR || 'mailtm').toLowerCase() as (typeof PROVEEDORES_CORREO)[number];
+if (!PROVEEDORES_CORREO.includes(PROVEEDOR_CORREO)) {
+  throw new Error(`CORREO_PROVEEDOR inválido: "${process.env.CORREO_PROVEEDOR}" (usa ${PROVEEDORES_CORREO.join(' | ')})`);
+}
+
 // Lectura de overrides por variable de entorno (los define `npm run masivo`,
 // ver scripts/masivo.ts). Si no hay variable se usa el valor por defecto.
 function envEntero(nombre: string, porDefecto: number): number {
@@ -66,8 +72,12 @@ export const CONFIG = {
   // capturar el código que PSE envía a un pagador nuevo. `dominio` es el que
   // ofrece mail.tm (consultar https://api.mail.tm/domains); si cambia, el
   // runner usa el vigente automáticamente. Override: CORREO_DOMINIO.
+  // Si el equipo no tiene salida a mail.tm (red corporativa), usar
+  // CORREO_PROVEEDOR=yopmail: correos @yopmail.com, sin buzón por API, y el
+  // código de PSE se escribe a mano en la recarga (--headed).
   CORREO: {
-    dominio: process.env.CORREO_DOMINIO || 'euploading.com',
+    proveedor: PROVEEDOR_CORREO,
+    dominio: process.env.CORREO_DOMINIO || (PROVEEDOR_CORREO === 'yopmail' ? 'yopmail.com' : 'euploading.com'),
     password: 'QaViaRapida#2026', // contraseña común de los buzones (no es la de Vía Rápida)
   },
 
