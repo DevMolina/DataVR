@@ -29,6 +29,7 @@ function ayuda(): never {
   --modo       con-vehiculo | sin-vehiculo | enrolamiento (por defecto con-vehiculo)
   --naturales  cantidad de personas naturales (CC)
   --juridicos  cantidad de personas jurídicas (NIT)
+               (si solo se indica una de las dos, la otra queda en 0)
   --vehiculos  vehículos a enrolar a cada usuario (modo enrolamiento)
   --recargar   recarga saldo (PSE por el front) a cada usuario creado
   --valor      valor de la recarga en pesos (por defecto 30000)
@@ -41,6 +42,7 @@ Valores por defecto: config.ts`);
 const env: NodeJS.ProcessEnv = { ...process.env };
 const extra: string[] = [];
 const argv = process.argv.slice(2);
+const indicadas = new Set<string>();
 
 for (let i = 0; i < argv.length; i++) {
   const arg = argv[i];
@@ -64,11 +66,17 @@ for (let i = 0; i < argv.length; i++) {
     extra.push(`--workers=${valor}`);
   } else if (MAPA[clave]) {
     env[MAPA[clave]] = valor;
+    indicadas.add(clave);
   } else {
     console.error(`Opción desconocida: --${clave} (usa --help)`);
     process.exit(1);
   }
 }
+
+// Si solo se indica uno de --naturales / --juridicos, el otro vale 0 (en vez
+// del valor por defecto de config.ts): "--naturales 3" significa 3 usuarios.
+if (indicadas.has('naturales') && !indicadas.has('juridicos')) env.TOTAL_JURIDICO = '0';
+if (indicadas.has('juridicos') && !indicadas.has('naturales')) env.TOTAL_NATURAL = '0';
 
 const raiz = path.resolve(__dirname, '..');
 const hijo = spawn('npx', ['playwright', 'test', '-c', 'playwright.runner.config.ts', ...extra], {
